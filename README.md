@@ -45,20 +45,25 @@ Swoop listens with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Downloa
 - [sherpa-onnx v2.0.4, Windows x64 shared libraries](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2)
 - [Nemotron streaming English speech model (int8)](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25.tar.bz2)
 
+Optional, for better accuracy: also extract `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` (its `.tar.bz2` in the sherpa-onnx [asr-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)) there, and each finished sentence is heard a second time with it.
+
 They have their own licenses and are not part of this repository. The model uses about 750 MB of memory. Without these files Swoop still works with typing. To keep them elsewhere, set `SpeechDir` in `bin\swoop.json`.
 
 ## Use
 
 | Control | Action |
 |---|---|
-| `Ctrl+Alt+Space` (or `Ctrl+Alt+S` if that is taken) | Type a command |
+| `Ctrl+Alt+Space` (or `Ctrl+Alt+S` if that is taken) | Turn the microphone on if it is off, otherwise type a command |
 | `Ctrl+Alt+Q`, the top-left screen corner, or say "stop" | Stop |
 | `Ctrl+Alt+X`, the X on the bar, or say "quit Swoop" | Quit completely |
 | Usage ring | Plan limits and token counts |
 | Broom, or say "clear context" | Forget the current conversation |
 | Gear | Model, reasoning level and permissions |
-| Microphone | Mute or unmute |
+| Microphone | Turn it on or off |
+| Click the middle of the bar | Type a command |
 | Right-click the bar | "Only act when I say Swoop first", permissions, memory file, quit |
+
+The microphone is off each time Swoop starts, and the bar says "mic off". To have it open at launch, set `MicOnStart` to `true` in `bin\swoop.json`.
 
 **With the microphone on, any sentence Swoop hears is treated as a command**, including a television or another person. Turn on "Only act when I say 'Swoop' first" if that matters.
 
@@ -79,12 +84,13 @@ Optional `bin\swoop.json`. Some defaults:
 ```json
 {
   "Model": "claude-sonnet-5-6",
-  "Effort": "low",
+  "Effort": "medium",
   "Permission": "Normal",
   "MaxSteps": 30,
   "ShowPointer": true,
   "DryRun": false,
-  "NeedSwoopFirst": false
+  "NeedSwoopFirst": false,
+  "MicOnStart": false
 }
 ```
 

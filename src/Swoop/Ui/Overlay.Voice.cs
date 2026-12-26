@@ -11,7 +11,7 @@ public sealed partial class Overlay
     readonly System.Windows.Forms.Timer _micTimer = new() { Interval = 2000 };
     readonly System.Windows.Forms.Timer _heardTimer = new() { Interval = 5000 };
     bool _micReady, _micTold, _micShown;
-    bool _muted;                           // never saved: every launch starts with the microphone open
+    bool _muted;                           // never saved: every launch starts as Settings.MicOnStart says
     int _micRestarts;
     string _heard = "";                    // words of a sentence still being spoken, shown on an idle bar
     long _heardSince;                      // when that sentence began, 0 between sentences

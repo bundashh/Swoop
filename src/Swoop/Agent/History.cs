@@ -9,8 +9,8 @@ namespace Swoop.Agent;
 /// </summary>
 internal sealed partial class History
 {
-    public const int MaxChars = 1200;
-    const int LineChars = 300;
+    public const int MaxChars = 4000;
+    const int LineChars = 500;
     static readonly TimeSpan Idle = TimeSpan.FromMinutes(10);
     const string Noted = "you noted: ";
 
@@ -127,7 +127,7 @@ internal sealed partial class History
         }
     }
 
-    static string Asked(string request) => $"owner: \"{Messages.Clean(request, 200, keepQuotes: true)}\"";
+    static string Asked(string request) => $"owner: \"{Messages.Clean(request, 600, keepQuotes: true)}\"";
 
     static void Trim(List<string> lines, int max)
     {

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Swoop.Voice;
 
 /// <summary>One loaded streaming transducer model. Not thread safe: use it from one thread.</summary>
-internal sealed class Sherpa : IDisposable
+internal sealed partial class Sherpa : IDisposable
 {
     const string Api = "sherpa-onnx-c-api.dll";
     static readonly string[] ModelFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
@@ -60,8 +60,8 @@ internal sealed class Sherpa : IDisposable
             if (!Directory.Exists(root)) { problem = $"speech folder not found: {root}"; return null; }
             var runtime = Directory.EnumerateFiles(root, Api, SearchOption.AllDirectories)
                 .Select(Path.GetDirectoryName).FirstOrDefault(d => File.Exists(Path.Combine(d!, "onnxruntime.dll")));
-            var model = Directory.EnumerateDirectories(root)
-                .FirstOrDefault(d => ModelFiles.All(f => File.Exists(Path.Combine(d, f))));
+            var model = Directory.EnumerateDirectories(root) // the second pass model has the same file names
+                .FirstOrDefault(d => !Path.GetFileName(d).Equals(SecondPass.Folder, StringComparison.OrdinalIgnoreCase) && HasModel(d));
             if (runtime != null && model != null) return (runtime, model);
             problem = runtime == null ? $"sherpa-onnx runtime ({Api}) not found under {root}" : $"speech model ({string.Join(", ", ModelFiles)}) not found under {root}";
         }
@@ -69,6 +69,18 @@ internal sealed class Sherpa : IDisposable
         {
             problem = $"speech folder unreadable: {e.Message}";
         }
+        return null;
+    }
+
+    static bool HasModel(string folder) => ModelFiles.All(f => File.Exists(Path.Combine(folder, f)));
+
+    /// <summary>The second pass model under <paramref name="root"/>, or null when it is not there.</summary>
+    public static string? FindSecond(string root)
+    {
+        var folder = Path.Combine(root, SecondPass.Folder);
+        if (!Directory.Exists(folder)) return null;
+        if (HasModel(folder)) return folder;
+        Console.Error.WriteLine($"second speech model not used: files are missing in {folder}");
         return null;
     }
 
@@ -117,6 +129,17 @@ internal sealed class Sherpa : IDisposable
         return Swap(slot, (nint)(delegate* unmanaged<nint*, nint>)&QuietOptions) == 0 ? null : slot;
     }
 
+    /// <summary>Makes a recogniser with onnxruntime's thread spinning off, telling it how many threads it may use.</summary>
+    static unsafe nint Quietly(nint onnx, int threads, Func<int, nint> make)
+    {
+        lock (Making)
+        {
+            var wrapped = Quieten(onnx);
+            try { return make(wrapped != null ? threads : Math.Min(threads, 2)); }
+            finally { if (wrapped != null) Swap(wrapped, (nint)_createOptions); }
+        }
+    }
+
     /// <param name="threads">How many to decode with; only one more than two if their spinning could be turned off.</param>
     public unsafe Sherpa(string runtime, string model, int threads)
     {
@@ -134,13 +157,11 @@ internal sealed class Sherpa : IDisposable
             config.model.joiner = Utf8(Path.Combine(model, ModelFiles[2]));
             config.model.tokens = Utf8(Path.Combine(model, ModelFiles[3]));
             config.model.provider = Utf8("cpu");
-            lock (Making)
+            _recognizer = Quietly(onnx, threads, allowed =>
             {
-                var wrapped = Quieten(onnx);
-                config.model.threads = wrapped != null ? threads : Math.Min(threads, 2);
-                try { _recognizer = SherpaOnnxCreateOnlineRecognizer(ref config); }
-                finally { if (wrapped != null) Swap(wrapped, (nint)_createOptions); }
-            }
+                config.model.threads = allowed;
+                return SherpaOnnxCreateOnlineRecognizer(ref config);
+            });
         }
         finally { strings.ForEach(Marshal.FreeCoTaskMem); } // sherpa copies them
         if (_recognizer == 0) throw new InvalidOperationException("sherpa-onnx could not load the model");

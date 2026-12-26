@@ -26,6 +26,8 @@ public sealed partial class SherpaListener : IListener
     // Silence that pushes the last words out of the model. A lone short word ("no", "back") sometimes needs more,
     // which is only spent when the first lot brought out nothing.
     static readonly float[] Push = new float[16 * 480], MorePush = new float[16 * 720];
+    // The second pass: silence after the sentence so its last word is not clipped, and how long its answer is waited for.
+    const int SecondTailSamples = 16 * 300, SecondWaitMs = 10000;
 
     readonly BlockingCollection<short[]?> _queue = new(); // null = the microphone was turned off
     readonly object _gate = new();                        // Start/Stop/Dispose
@@ -42,6 +44,10 @@ public sealed partial class SherpaListener : IListener
     readonly Endpointer _vad = new();
     readonly Queue<short[]> _preroll = new();
     Sherpa? _engine;
+    SecondPass? _again;                              // only when its model is there
+    readonly List<float> _sound = new();             // the whole utterance, kept for it
+    readonly List<TaskCompletionSource<string>> _waiting = new(); // its answers that are still to come
+    readonly string? _againModel;
     nint _stream;
     int _utteranceMs, _zeroFrames;
     bool _anySound; // since the microphone was turned on
@@ -76,6 +82,7 @@ public sealed partial class SherpaListener : IListener
             _loaded.SetResult(false);
             return;
         }
+        _againModel = Sherpa.FindSecond(settings.SpeechDir);
         _worker = new Thread(() => Work(paths.Runtime, paths.Model)) { IsBackground = true, Name = "swoop-speech" };
         _worker.Start();
     }
@@ -156,6 +163,8 @@ public sealed partial class SherpaListener : IListener
             _engine.Accept(warm, new float[16000]);
             _engine.Free(warm);
             _loaded.TrySetResult(true);
+            // Loaded after that, so listening does not wait for it.
+            if (_againModel != null) _again = new SecondPass(runtime, _againModel);
 
             foreach (var frame in _queue.GetConsumingEnumerable())
                 if (frame == null) Cut();
@@ -172,6 +181,8 @@ public sealed partial class SherpaListener : IListener
         {
             if (_stream != 0) _engine?.Free(_stream);
             _engine?.Dispose();
+            Hurry();
+            _again?.Dispose();
         }
     }
 
@@ -194,7 +205,9 @@ public sealed partial class SherpaListener : IListener
         _paused |= _vad.QuietMs >= PauseMs;
         if (_vad.QuietMs >= NewClauseMs) _wordsAt = _utteranceMs; // after a pause, new words get their time
         SpotStop(frame, rms);
-        bool decoded = _engine!.Accept(_stream, Samples(frame));
+        var samples = Samples(frame);
+        if (_again != null) _sound.AddRange(samples);
+        bool decoded = _engine!.Accept(_stream, samples);
         if (_vad.QuietMs == 0) _flushed = _held = false;
         else if (_vad.QuietMs >= FlushQuietMs && !_flushed && _vad.VoicedMs >= MinVoicedMs)
         {
@@ -248,7 +261,13 @@ public sealed partial class SherpaListener : IListener
         _lately.Clear();
         int missing = PrerollFrames - _preroll.Count;
         if (missing > 0) _engine.Accept(_stream, new float[missing * Endpointer.FrameSamples]);
-        foreach (var frame in _preroll) _engine.Accept(_stream, Samples(frame));
+        _sound.Clear();
+        foreach (var frame in _preroll)
+        {
+            var samples = Samples(frame);
+            if (_again != null) _sound.AddRange(samples);
+            _engine.Accept(_stream, samples);
+        }
         _preroll.Clear();
     }
 
@@ -262,7 +281,7 @@ public sealed partial class SherpaListener : IListener
             text = Words();
         }
         // Talk that never paused for this long is the room, and what was cut off must not be acted on.
-        if (text.Length > 0 && _vad.VoicedMs >= MinVoicedMs && (_paused || _utteranceMs < MaxUtteranceMs)) Raise(Final, text);
+        if (text.Length > 0 && _vad.VoicedMs >= MinVoicedMs && (_paused || _utteranceMs < MaxUtteranceMs)) RaiseFinal(text);
         else if (_told.Length > 0) Raise(Final, ""); // words were shown: say that the sentence is over all the same
         Drop(noisy);
     }
@@ -338,15 +357,46 @@ public sealed partial class SherpaListener : IListener
         else if (++_zeroFrames == 3000 / Endpointer.FrameMs) _micProblem = Silent;
     }
 
-    // In order, and off the worker thread so a slow handler never holds up recognition.
-    void Raise(Action<string>? handler, string text)
+    // A stop is never heard twice, so it is as quick as without the second model.
+    void RaiseFinal(string streamed)
     {
-        if (handler == null) return;
-        _events = _events.ContinueWith(_ =>
+        if (Final == null || _again is not { Ready: true } || _stopSaid || SpokenRules.HasStop(streamed))
         {
-            try { handler(text); }
+            Raise(Final, streamed);
+            return;
+        }
+        var again = _again.Ask([.. _sound, .. new float[SecondTailSamples]]);
+        _waiting.RemoveAll(answer => answer.Task.IsCompleted);
+        _waiting.Add(again);
+        Raise(Final, streamed, again);
+    }
+
+    /// <summary>Stops waiting for the second pass: those sentences go out as the streaming model heard them.</summary>
+    void Hurry()
+    {
+        foreach (var answer in _waiting) answer.TrySetResult("");
+        _waiting.Clear();
+    }
+
+    // In order, and off the worker thread so a slow handler never holds up recognition.
+    void Raise(Action<string>? handler, string text, TaskCompletionSource<string>? better = null)
+    {
+        // Events keep their order, so a stop must not stand in line behind a sentence that is being heard again.
+        if (_waiting.Count > 0 && better == null && SpokenRules.HasStop(text)) Hurry();
+        if (handler == null) return;
+        void Call(string words)
+        {
+            try { handler(words); }
             catch (Exception e) { Console.Error.WriteLine($"speech handler failed: {e.Message}"); }
-        }, TaskScheduler.Default);
+        }
+        _events = better == null
+            ? _events.ContinueWith(_ => Call(text), TaskScheduler.Default)
+            : _events.ContinueWith(async _ =>
+            {
+                if (await Task.WhenAny(better.Task, Task.Delay(SecondWaitMs)) != better.Task) better.TrySetResult("");
+                var words = Clean(await better.Task);
+                Call(words.Length > 0 ? words : text);
+            }, TaskScheduler.Default).Unwrap();
     }
 
     static float[] Samples(short[] frame)

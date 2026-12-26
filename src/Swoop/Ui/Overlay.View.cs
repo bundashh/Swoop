@@ -263,9 +263,10 @@ public sealed partial class Overlay
             Hit.Ring when _mode == Mode.Bar => _usageOpen ? "Hide usage" : "Show usage",
             Hit.Broom when _mode == Mode.Bar => "Clear context",
             Hit.Permissions when _mode == Mode.Bar => "How often Swoop asks",
-            Hit.Mic when _mode == Mode.Bar => _muted ? "Unmute" : "Mute",
+            Hit.Mic when _mode == Mode.Bar => _muted ? "Turn microphone on" : "Mute",
+            // With the microphone off the hotkey turns it on first, so it is not offered as the way to type.
             Hit.Text when _mode == Mode.Bar && _status.Length == 0 && _autonomy is null => _listenKey.StartsWith("Ctrl", StringComparison.Ordinal)
-                ? $"Type  ·  {_listenKey}" : "Click to type",
+                && !(_muted && _listener is { Available: true }) ? $"Type  ·  {_listenKey}" : "Click to type",
             _ => null,
         };
         if (tip != null) TextRenderer.DrawText(g, tip, _bold, _text, Ink, Line);
@@ -321,7 +322,8 @@ public sealed partial class Overlay
     }
 
     /// <summary>The one line of an idle bar.</summary>
-    string Title => "Swoop" + (_settings.DryRun ? " (dry run)" : "") + (MicLive && _settings.NeedSwoopFirst ? "  ·  say “Swoop …”" : "");
+    string Title => "Swoop" + (_settings.DryRun ? " (dry run)" : "")
+        + (_muted ? "  ·  mic off" : MicLive && _settings.NeedSwoopFirst ? "  ·  say “Swoop …”" : "");
 
     static string WorkingLine(AutonomyState run, TimeSpan past) =>
         $"Working  ·  {(run.Step == 0 ? "starting" : $"step {run.Step}")}  ·  {(int)past.TotalMinutes}:{past.Seconds:00}";
@@ -347,7 +349,7 @@ public sealed partial class Overlay
     /// <summary>Every line of the panel is shown whole.</summary>
     public bool PanelFits => PanelLines.All(l => TextRenderer.MeasureText(l.Text, _small).Width <= _info.Width);
 
-    /// <summary>A filled disc whenever the microphone is open; struck through when the owner turned it off.</summary>
+    /// <summary>A filled disc whenever the microphone is open; struck through in red while it is off.</summary>
     void DrawMic(Graphics g)
     {
         if (MicLive)
@@ -361,7 +363,7 @@ public sealed partial class Overlay
         TextRenderer.DrawText(g, "\uE720", _icons, _mic, MicLive ? Color.White : Muted,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         if (!_muted) return;
-        using var slash = new Pen(Muted, S(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var slash = new Pen(Live, S(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         g.DrawLine(slash, _mic.X + S(9), _mic.Bottom - S(9), _mic.Right - S(9), _mic.Y + S(9));
     }
 

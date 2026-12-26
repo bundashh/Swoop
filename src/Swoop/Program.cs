@@ -268,7 +268,7 @@ internal static class Program
         var waiting = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => overlay.OpenTyping(), null, Timeout.Infinite, false);
         _ = Guard(Task.Run(() => model.WarmAsync()), "Claude start-up", overlay, log);
         if (!listener.Available) log.Write("voice unavailable: " + listener.Problem);
-        // The microphone opens once the speech model is ready to take what it hears.
+        // Loaded either way, so turning the microphone on is instant; it opens now only with MicOnStart.
         _ = listener.Loaded.ContinueWith(loaded =>
         {
             if (loaded.Result) overlay.BeginListening();

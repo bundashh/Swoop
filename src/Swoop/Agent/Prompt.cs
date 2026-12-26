@@ -65,6 +65,11 @@ public static class Prompt
         - When the latest view shows the request is done, reply with just "done ...". Do not re-check twice.
 
         Judgement:
+        - The owner usually speaks, and speech recognition mishears or cuts off words ("Clod" for Claude, "at me"
+          for "add me"). Infer what they meant from the screen and the conversation, not the literal words.
+          Ask one short question only when a wrong guess would matter. A guess never removes the need to confirm.
+        - Finish every part of a request with several parts. Before "done", see that it worked (sure steps, as under
+          Speed rules, need no extra look); if a part could not be done, say which.
         - "close it" or "close that" means the current tab (ctrl+w) unless they name the window.
         - "no, not that" or "the other one" means undo your last choice and do not repeat it.
         - Check that the thing you act on is the thing they meant. If an action had no effect, try a different way.

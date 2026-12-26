@@ -86,6 +86,7 @@ public sealed partial class Overlay : Form, IAgentUi
     public Overlay(Settings settings, bool offscreen = false, float scale = 0)
     {
         _settings = settings;
+        _muted = !settings.MicOnStart;
         _offscreen = offscreen;
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;

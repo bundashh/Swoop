@@ -186,7 +186,7 @@ public sealed class Settings
 {
     /// <summary>A model id, or "auto" to choose per request.</summary>
     public string Model { get; set; } = "claude-sonnet-5-6";
-    public string Effort { get; set; } = "low";
+    public string Effort { get; set; } = "medium";
     /// <summary>Path to claude.exe; empty = find it on PATH or in ~/.local/bin.</summary>
     public string ClaudePath { get; set; } = "";
     public int ImageMaxEdge { get; set; } = 1366;
@@ -212,6 +212,8 @@ public sealed class Settings
     public string SpeechDir { get; set; } = Path.Combine(Agent.Memory.Folder, "vendor", "asr");
     /// <summary>Spoken commands are acted on only when they start with "Swoop". Stop words always are.</summary>
     public bool NeedSwoopFirst { get; set; }
+    /// <summary>Open the microphone at launch. Off: it stays closed until the owner turns it on.</summary>
+    public bool MicOnStart { get; set; }
 
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "swoop.json");
 
