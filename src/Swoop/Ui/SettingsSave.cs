@@ -14,6 +14,12 @@ public static class SettingsSave
     /// <summary>Keeps whether "Swoop" must be said, likewise.</summary>
     public static void SaveVoice(this Settings settings, string? path = null) => Save(path, ("NeedSwoopFirst", settings.NeedSwoopFirst));
 
+    /// <summary>Keeps whether replies are read out, likewise.</summary>
+    public static void SaveSpeak(this Settings settings, string? path = null) => Save(path, ("SpeakReplies", settings.SpeakReplies));
+
+    /// <summary>Keeps whether team mode is on, likewise.</summary>
+    public static void SaveTeam(this Settings settings, string? path = null) => Save(path, ("TeamMode", settings.TeamMode));
+
     static void Save(string? path, params (string Key, JsonNode Value)[] changes)
     {
         path ??= Settings.DefaultPath;

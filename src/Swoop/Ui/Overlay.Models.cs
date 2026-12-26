@@ -22,6 +22,7 @@ public sealed partial class Overlay
     public const string EffortHint = "Higher is slower and uses more.";
 
     public event Action<string>? ModelChosen;
+    public event Action<bool>? TeamChosen;
     public event Action<string>? EffortChosen;
     public event Action? MemoryFileWanted;
 
@@ -103,7 +104,21 @@ public sealed partial class Overlay
         _models.ForeColor = Ink;
         var items = ModelItems();
         _models.Items.AddRange(items);
-        _models.Opening += (_, _) => Check(items);
+        var team = new ToolStripMenuItem("Team mode: Haiku clicks, Sonnet checks (Sonnet or Auto)", null, (_, _) => ToggleTeam()) { ForeColor = Ink };
+        _models.Items.Add(new ToolStripSeparator());
+        _models.Items.Add(team);
+        _models.Opening += (_, _) =>
+        {
+            Check(items);
+            team.Checked = _settings.TeamMode;
+        };
+    }
+
+    /// <summary>Only the owner's own mouse or keyboard can switch team mode.</summary>
+    void ToggleTeam()
+    {
+        if (!InputOrigin.CurrentMessageIsHardware()) return;
+        TeamChosen?.Invoke(!_settings.TeamMode);
     }
 
     ToolStripMenuItem[] ModelItems() =>

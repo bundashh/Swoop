@@ -27,6 +27,12 @@ public interface ICancellableApps
     bool Open(string name, CancellationToken ct, out string result);
 }
 
+/// <summary>A small grey picture of a window's monitor, one byte per block of pixels, to tell when it changes.</summary>
+public interface IGlance
+{
+    (Rectangle Bounds, byte[] Cells) Glance(nint window);
+}
+
 /// <summary>Waiting for the screen with knowledge of how it looked before the input.</summary>
 public interface ISettle
 {

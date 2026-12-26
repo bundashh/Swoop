@@ -47,15 +47,21 @@ public static class InputOrigin
 /// </summary>
 internal sealed class InputHooks : IDisposable
 {
+    const int EscPairMs = 500;
     readonly Func<Point, bool, bool> _mouse;   // (point, injected) -> swallow
     readonly Func<bool> _swallowInjectedKey;
     readonly UiNative.HookProc _mouseProc, _keyProc;
+    readonly Action? _escTwice;
     nint _mouseHook, _keyHook;
+    long? _escAt;       // the first of a possible pair
+    bool _escDown;      // a held key repeats; only a fresh press counts
 
-    public InputHooks(Func<Point, bool, bool> mouse, Func<bool> swallowInjectedKey)
+    /// <param name="escTwice">The owner pressed Esc twice on a real keyboard. The keys are passed on as usual.</param>
+    public InputHooks(Func<Point, bool, bool> mouse, Func<bool> swallowInjectedKey, Action? escTwice = null)
     {
         _mouse = mouse;
         _swallowInjectedKey = swallowInjectedKey;
+        _escTwice = escTwice;
         _mouseProc = OnMouse;
         _keyProc = OnKey;
     }
@@ -63,6 +69,7 @@ internal sealed class InputHooks : IDisposable
     public void Set(bool on)
     {
         if (on == (_mouseHook != 0)) return;
+        (_escAt, _escDown) = (null, false);
         if (on)
         {
             var module = UiNative.GetModuleHandleW(null);
@@ -89,9 +96,28 @@ internal sealed class InputHooks : IDisposable
     nint OnKey(int code, nint wParam, nint lParam)
     {
         // KBDLLHOOKSTRUCT: DWORD vkCode; DWORD scanCode; DWORD flags
-        if (code >= 0 && InputOrigin.IsInjectedKey((uint)Marshal.ReadInt32(lParam, 8)) && _swallowInjectedKey())
-            return 1;
+        if (code >= 0)
+        {
+            var injected = InputOrigin.IsInjectedKey((uint)Marshal.ReadInt32(lParam, 8));
+            if (injected && _swallowInjectedKey()) return 1;
+            if (!injected && Marshal.ReadInt32(lParam, 0) == (int)Keys.Escape)
+                Escape((int)wParam is UiNative.WM_KEYDOWN or UiNative.WM_SYSKEYDOWN);
+        }
         return UiNative.CallNextHookEx(0, code, wParam, lParam);
+    }
+
+    void Escape(bool down)
+    {
+        var fresh = down && !_escDown;
+        _escDown = down;
+        if (!fresh) return;
+        var now = Environment.TickCount64;
+        if (_escAt is { } first && now - first <= EscPairMs)
+        {
+            _escAt = null;
+            _escTwice?.Invoke();
+        }
+        else _escAt = now;
     }
 
     public void Dispose() => Set(false);

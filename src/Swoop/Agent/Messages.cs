@@ -17,6 +17,9 @@ internal sealed class Batch(Observation view, nint foreground)
 
     public readonly List<string> Ran = [], NotRun = [];
     public string? Failed, Answer, Question, Said, Reply;
+    /// <summary>Team mode: whether this reply was offered the helper, the brief it wrote, and why the helper stopped.</summary>
+    public bool CanHandOff;
+    public string? Brief, HandBack;
     /// <summary>No further line of this reply may run.</summary>
     public bool Stopped;
     public int Actions;
@@ -141,6 +144,8 @@ internal static class Messages
         ConfirmAction c => $"confirm {Clean(c.Reason, textLength)}",
         AskAction a => $"ask {Clean(a.Question, textLength)}",
         DoneAction d => $"done {Clean(d.Answer, textLength)}".TrimEnd(),
+        HandoffAction => "handoff",
+        HandBackAction h => $"handback {Clean(h.Why, textLength)}".TrimEnd(),
         _ => action.GetType().Name
     };
 

@@ -9,8 +9,14 @@ using System.Runtime.Intrinsics;
 namespace Swoop.Desktop;
 
 /// <summary>GDI monitor capture, own parallel downscaler, GDI+ JPEG.</summary>
-public sealed unsafe partial class ScreenCapture : IScreen, ISettle
+public sealed unsafe partial class ScreenCapture : IScreen, ISettle, IGlance
 {
+    public (Rectangle Bounds, byte[] Cells) Glance(nint window)
+    {
+        var bounds = MonitorBounds(window);
+        return (bounds, Thumbnail(bounds));
+    }
+
     private const int SampleMs = 50;
     private const int MarkerRadius = 7;
 

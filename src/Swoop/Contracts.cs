@@ -130,6 +130,10 @@ public sealed record EraseAction : AgentAction;
 public sealed record NoteAction(string Text) : AgentAction;
 /// <summary>A lasting fact for the memory file; saved only when the owner's own words allow it.</summary>
 public sealed record RememberAction(string Fact) : AgentAction;
+/// <summary>Team mode: the planner gives the next steps to the quick helper model.</summary>
+public sealed record HandoffAction(string Brief) : AgentAction;
+/// <summary>Team mode: the quick helper gives the screen back, finished or stuck.</summary>
+public sealed record HandBackAction(string Why) : AgentAction;
 
 // ---- What Swoop shows on the screen: its pointer and its drawings. ----
 
@@ -194,6 +198,8 @@ public sealed class Settings
     public int MaxElements { get; set; } = 120;
     public int ElementBudgetMs { get; set; } = 350;
     public int MaxSteps { get; set; } = 30;
+    /// <summary>With Sonnet or Auto, longer work may be handed to Haiku to click and type; Sonnet checks it.</summary>
+    public bool TeamMode { get; set; } = true;
     /// <summary>Autonomy runs have their own limits instead of MaxSteps.</summary>
     public int AutonomyMaxSteps { get; set; } = 150;
     public int AutonomyMaxMinutes { get; set; } = 60;
@@ -214,6 +220,8 @@ public sealed class Settings
     public bool NeedSwoopFirst { get; set; }
     /// <summary>Open the microphone at launch. Off: it stays closed until the owner turns it on.</summary>
     public bool MicOnStart { get; set; }
+    /// <summary>Read short final answers and questions out loud. "talk to me" and "stop talking" change it.</summary>
+    public bool SpeakReplies { get; set; }
 
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "swoop.json");
 

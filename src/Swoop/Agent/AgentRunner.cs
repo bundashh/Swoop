@@ -129,6 +129,7 @@ public sealed partial class AgentRunner
             watcher = WatchCornerAsync(job, watchStop.Token);
             Guard(job);
             (ok, answer) = await body(job).ConfigureAwait(false);
+            if (ok && job.Auto is null) ReadOut(job, answer);
         }
         catch (OperationCanceledException) when (job.Ct.IsCancellationRequested)
         {
@@ -152,6 +153,7 @@ public sealed partial class AgentRunner
             try { Close(job); }
             catch (Exception e) { _ui.Log("record: " + e.Message); }
             _job = null;
+            if (job.Brief is not null) ModelPicked?.Invoke(job.Mentor);   // the helper has stopped
             foreach (var line in job.Close(ct.IsCancellationRequested || job.Corner)) Unheard?.Invoke(line);
             _gate.Release();
         }
@@ -192,19 +194,27 @@ public sealed partial class AgentRunner
                     _history.Step("the owner added: " + more);
                     head += "\nThe owner added, while you were working (part of the request; where it differs, this wins): " + more;
                 }
+                EndBrief(job, "the owner added to the request", finished: true);
             }
-            _ui.Status("Thinking");
-            var context = Preferences(request, view) + _history.Context(job.Turns > 0);
+            if (!TeamOn) EndBrief(job, "the owner switched the helper off", finished: true);
+            bool helping = job.Brief is not null, checking = !helping && job.Report is not null;
+            _ui.Status(helping ? "Thinking (Haiku)" : checking ? "Thinking (Sonnet checks)" : "Thinking");
+            var preferences = Preferences(request, view);
+            var context = helping ? HelperContext(job, preferences) : preferences + _history.Context(job.Turns > 0);
             Record(job);   // after Context: the last step is in the head, in full
             var rest = head;
             if (_settings.Permission == PermissionLevel.ClaudeDecides)
                 rest = "(The owner leaves it to you when to ask first. Put confirm only before what they would want to check: " +
                     "losing something, money, sending to others, anything they did not plainly ask for.)\n" + rest;
+            var model = helping ? ModelRouter.Haiku : checking && TeamOn ? job.Mentor
+                : ModelRouter.Pick(_settings.Model, request, job.Turns + 1, job.Failures);
+            bool offer = !helping && CanHandOff(job, model, job.Turns, _settings.MaxSteps);
+            if (checking) rest += "\n" + job.Report;
+            if (offer) rest += Offer;
             rest += "\n\n" + Messages.Screen(view);
-            var model = ModelRouter.Pick(_settings.Model, request, job.Turns + 1, job.Failures);
             ModelPicked?.Invoke(model);
 
-            var batch = job.Batch = new Batch(view, foreground);
+            var batch = job.Batch = new Batch(view, foreground) { CanHandOff = offer };
             var reply = await ExchangeAsync(job, new UserTurn(context + rest, view.Shot?.Jpeg, model), batch).ConfigureAwait(false);
             // Overtaken by more words before anything was done: plan again with all of it, on a fresh look.
             if (!job.Committed && job.Unheard)
@@ -215,6 +225,12 @@ public sealed partial class AgentRunner
             }
             job.Turns++;
             if (batch.Failed is not null) job.Failures++;
+            if (helping) AfterHelper(job, batch, reply, job.Turns, _settings.MaxSteps);
+            else
+            {
+                job.Report = null;
+                StartBrief(job, batch, reply, model);
+            }
             // The indicator must not claim a model that did not answer.
             if (reply.Model is { } used && !used.StartsWith(model, StringComparison.Ordinal)) ModelPicked?.Invoke(used);
             if (Meter?.Add(reply.Stats, context.Length, rest.Length, view.Shot?.ImageSize, Clock()) is { } saved) SavingsChanged?.Invoke(saved);
@@ -224,11 +240,12 @@ public sealed partial class AgentRunner
 
             // An answer given without having heard the latest words does not end the task.
             if (batch.Answer is not null && job.TryClose()) return (true, batch.Answer);
-            if (reply.Error is not null) return GiveUp(job, "Claude error: " + reply.Error);
+            // A helper's failed turn goes back to the planner; only the planner's ends the task.
+            if (!helping && reply.Error is not null) return GiveUp(job, "Claude error: " + reply.Error);
             if (reply.Cancelled) { job.Ending = "the reply was cancelled"; return (false, "Stopped."); }
 
             bool acted = batch.Actions > 0 || batch.Ran.Count > 0 || batch.Failed is not null || batch.NotRun.Count > 0;
-            if (!acted && batch.Question is null && !HasActionLine(reply.Text))
+            if (!helping && !acted && batch.Question is null && !HasActionLine(reply.Text))
             {
                 // Prose instead of actions: remind it once, then take the prose as the answer.
                 if (nudged)
@@ -248,7 +265,10 @@ public sealed partial class AgentRunner
             {
                 _ui.Status("Waiting for you");
                 var before = _apps.ForegroundWindow;
-                var said = await _ui.AskAsync(question, job.Ct).WaitAsync(job.Ct).ConfigureAwait(false);
+                ReadOut(job, question);
+                string? said;
+                try { said = await _ui.AskAsync(question, job.Ct).WaitAsync(job.Ct).ConfigureAwait(false); }
+                finally { Hush?.Invoke(); }
                 Guard(job);
                 if (said is null)
                 {
@@ -269,7 +289,7 @@ public sealed partial class AgentRunner
                     if (!settled) batch.Ran.Add($"(\"{app.Name}\" has not come to the front yet)");
                 }
                 head = Messages.Results(batch, _settings.DryRun);
-                if (!acted && nudged) head += "\nReply with action lines only; answer with \"done ...\".";
+                if (!helping && !acted && nudged) head += "\nReply with action lines only; answer with \"done ...\".";
             }
 
             // Waiting for an opened app already ended with the screen standing still.
@@ -278,7 +298,9 @@ public sealed partial class AgentRunner
             Guard(job);
             var previous = view;
             (view, foreground) = Look(job);
-            if (batch.SettleMax > 0 && Messages.Unchanged(previous, view) is { } same) head += "\n" + same;
+            var same = batch.SettleMax > 0 ? Messages.Unchanged(previous, view) : null;
+            if (same is not null) head += "\n" + same;
+            if (helping) Stall(job, batch, same is not null);
         }
     }
 
@@ -344,11 +366,13 @@ public sealed partial class AgentRunner
         if (string.IsNullOrWhiteSpace(line)) return;
         _ui.Log("> " + line);
         if (batch.Answer is not null) return;
+        if (batch.Brief is not null) { batch.Brief = Longer(batch.Brief, line); return; }
         if (ActionParser.Parse(line) is { } action)
         {
             // Nothing is done while the owner is mid-sentence, and once they have added something the rest of this
             // plan waits for the model to hear it.
-            if (action is not (SayAction or NoteAction or LookAction or WaitAction or ConfirmAction) && !batch.Stopped
+            if (action is not (SayAction or NoteAction or LookAction or WaitAction or ConfirmAction or HandoffAction or HandBackAction)
+                && !batch.Stopped
                 && !await ClearToActAsync(job, current).ConfigureAwait(false)) batch.Stopped = true;
             await PerformAsync(job, batch, action).ConfigureAwait(false);
         }
@@ -400,8 +424,17 @@ public sealed partial class AgentRunner
     async Task PerformAsync(Job job, Batch batch, AgentAction action)
     {
         if (batch.Stopped) { batch.NotRun.Add(Messages.Describe(action)); return; }
+        if (job.Brief is not null && KeptFromHelper(batch, action)) return;
+        if (action is TypeAction typing) KeepTyped(typing.Text);
         switch (action)
         {
+            case HandoffAction handoff:
+                batch.Stopped = true;
+                if (batch.CanHandOff) batch.Brief = Longer("", handoff.Brief);
+                else batch.Ran.Add("handoff: no helper now, do it yourself");
+                break;
+            case HandBackAction:   // only the helper's, and dealt with above
+                break;
             case SayAction say:
                 _ui.Say(say.Text);
                 batch.Said = say.Text;
@@ -572,7 +605,7 @@ public sealed partial class AgentRunner
             // Old drawings would be stale once something changes.
             if (action is not HoverAction) Painter?.Erase();
 
-            _ui.Status(what);
+            _ui.Status(job.Brief is null ? what : "Haiku: " + what);
             Guard(job);
             job.FirstAction ??= job.Watch.Elapsed;
             if (action is ClickAction || action is KeyAction opening && OpensUi(opening.Combo) && !IsNewLine(opening, element)) MarkScreen(batch);

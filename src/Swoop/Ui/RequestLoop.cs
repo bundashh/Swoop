@@ -57,6 +57,9 @@ public sealed partial class RequestLoop
 
     public static bool IsClearContext(string text) => ClearWords().IsMatch(text);
 
+    /// <summary>Whatever is being read out is over: stopped, cleared or replaced.</summary>
+    public Action? Hush { get; set; }
+
     /// <summary>Drops whatever the conversation carries. Runs once the cancelled request has wound down.</summary>
     public Action? Forget { get; set; }
 
@@ -79,6 +82,7 @@ public sealed partial class RequestLoop
             }, TaskScheduler.Default);
         }
         cts?.Cancel();
+        Hush?.Invoke();
         return done;
     }
 
@@ -88,6 +92,7 @@ public sealed partial class RequestLoop
         if (text.Length == 0) return Task.CompletedTask;
         if (IsStop(text)) return Stop();
         if (IsClearContext(text)) return ClearContext();
+        Hush?.Invoke();
         CancellationTokenSource? old;
         Task task;
         lock (_gate)
@@ -156,6 +161,7 @@ public sealed partial class RequestLoop
             (cts, current) = (_cts, _current);
         }
         cts?.Cancel();
+        Hush?.Invoke();
         return current;
     }
 

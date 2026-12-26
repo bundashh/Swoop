@@ -154,6 +154,7 @@ public sealed partial class Overlay
         {
             _swallowUntil = 0;
             if (SpokenRules.IsMute(text)) MuteByVoice();   // "stop listening" stops the work and closes the microphone
+            else if (SpokenRules.VoiceSwitch(text) == false) Spoken?.Invoke(text);   // "stop talking" also turns speech off
             return;
         }
         if (text.Length == 0) return;
@@ -161,7 +162,10 @@ public sealed partial class Overlay
         var (kind, words) = SpokenRules.Route(text, Scene);
         switch (kind)
         {
-            case Heard.Stop: StopByVoice(); break;
+            case Heard.Stop:
+                StopByVoice();
+                if (SpokenRules.VoiceSwitch(text) == false) Spoken?.Invoke(text);
+                break;
             case Heard.Mute: MuteByVoice(); break;
             case Heard.Refuse: CloseConfirm(false); break;
             // Talk that was going on before the question appeared is not an answer to it.

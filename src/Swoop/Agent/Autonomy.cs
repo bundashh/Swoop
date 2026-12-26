@@ -253,7 +253,6 @@ public sealed partial class AgentRunner
                 if (used >= TimeSpan.FromMinutes(maxMinutes)) return End(run, false, $"Reached the time limit of {maxMinutes} minutes.{unproven}");
                 if (await UsageStopAsync(job, run).ConfigureAwait(false) is { } over) return End(run, false, over);
                 AutonomyChanged?.Invoke(new(run.Steps + 1, maxSteps, used));
-                _ui.Status("Thinking");
 
                 // A new instruction withdraws an earlier "done", and what looked like going in circles may not be now.
                 if (run.Take() is { Length: > 0 } fresh)
@@ -261,17 +260,24 @@ public sealed partial class AgentRunner
                     (run.Claim, run.Reclaims, run.WarnedAt) = (null, 0, 0);
                     run.Seen.Clear();
                     foreach (var line in fresh) job.OwnerWords += "\n" + line;
+                    EndBrief(job, "the owner added an instruction", finished: true);
                 }
 
-                var context = Preferences(run.Goal, view) + run.Context(maxSteps, used, maxMinutes);
+                if (!TeamOn) EndBrief(job, "the owner switched the helper off", finished: true);
+                bool helping = job.Brief is not null, checking = !helping && job.Report is not null;
+                _ui.Status(helping ? "Thinking (Haiku)" : checking ? "Thinking (Sonnet checks)" : "Thinking");
+                var preferences = Preferences(run.Goal, view);
+                var context = helping ? HelperContext(job, preferences) : preferences + run.Context(maxSteps, used, maxMinutes);
                 if (last.Length > 0) run.Recent.Add(last);
                 if (run.Recent.Count > 6) run.Recent.RemoveAt(0);
-                var rest = head + "\n\n" + Messages.Screen(view);
                 // Never the one-step route, and the heavy model for failures in a row, not for any two in a long run.
-                var model = ModelRouter.Pick(_settings.Model, run.Goal, Math.Max(3, run.Steps + 1), run.FailedInARow);
+                var model = helping ? ModelRouter.Haiku : checking && TeamOn ? job.Mentor
+                    : ModelRouter.Pick(_settings.Model, run.Goal, Math.Max(3, run.Steps + 1), run.FailedInARow);
+                bool offer = !helping && CanHandOff(job, model, run.Steps, maxSteps);
+                var rest = head + (checking ? "\n" + job.Report : "") + (offer ? Offer : "") + "\n\n" + Messages.Screen(view);
                 ModelPicked?.Invoke(model);
 
-                var batch = job.Batch = job.Recorded = new Batch(view, foreground);
+                var batch = job.Batch = job.Recorded = new Batch(view, foreground) { CanHandOff = offer };
                 var reply = await ExchangeAsync(job, new UserTurn(context + "\n" + rest, view.Shot?.Jpeg, model), batch).ConfigureAwait(false);
                 run.Steps++;
                 job.Turns++;
@@ -282,6 +288,13 @@ public sealed partial class AgentRunner
                     $"cache read {s.CacheReadTokens} write {s.CacheWriteTokens} out {s.OutputTokens}");
                 run.FailedInARow = batch.Failed is null ? 0 : run.FailedInARow + 1;
                 if (batch.Failed is not null) job.Failures++;
+                if (helping) AfterHelper(job, batch, reply, run.Steps, maxSteps);
+                else
+                {
+                    job.Report = null;
+                    // More work to do, so an earlier "done" no longer stands.
+                    if (StartBrief(job, batch, reply, model)) run.Claim = null;
+                }
                 last = string.Join("; ", new[] { batch.Ran.Count > 0 ? "did: " + string.Join("; ", batch.Ran) : "",
                     batch.Failed is null ? "" : "failed: " + batch.Failed }.Where(p => p.Length > 0));
                 if (last.Length > 300) last = last[..300] + "…";
@@ -317,7 +330,7 @@ public sealed partial class AgentRunner
                 head = Messages.Results(batch, _settings.DryRun);
                 if (batch.Question is { } question) head += await AskUnattendedAsync(job, run, question).ConfigureAwait(false);
                 else if (error is not null && batch.Answer is null) head += "\nThe last reply failed part way; carry on.";
-                else if (batch.Answer is null && !HasActionLine(reply.Text)) head += "\nReply with action lines only.";
+                else if (!helping && batch.Answer is null && !HasActionLine(reply.Text)) head += "\nReply with action lines only.";
                 try
                 {
                     if (batch.PendingApp is { } app)
@@ -335,7 +348,9 @@ public sealed partial class AgentRunner
                 var previous = view;
                 if (await LookAgainAsync(job, run).ConfigureAwait(false) is not { } next) return End(run, false, "Stopped: the screen could not be read.");
                 (view, foreground) = next;
-                if (batch.SettleMax > 0 && Messages.Unchanged(previous, view) is { } same) head += "\n" + same;
+                var same = batch.SettleMax > 0 ? Messages.Unchanged(previous, view) : null;
+                if (same is not null) head += "\n" + same;
+                if (helping) Stall(job, batch, same is not null);
 
                 // A bare "done" is being checked, and a failed reply is retried; neither is going round in circles.
                 if (error is not null || batch.Answer is not null && batch.Actions == 0 && batch.Failed is null) continue;
@@ -425,7 +440,9 @@ public sealed partial class AgentRunner
         {
             _ui.Status("Waiting for you");
             var before = _apps.ForegroundWindow;
-            said = await _ui.AskAsync(question, job.Ct).WaitAsync(job.Ct).ConfigureAwait(false);
+            ReadOut(job, question);
+            try { said = await _ui.AskAsync(question, job.Ct).WaitAsync(job.Ct).ConfigureAwait(false); }
+            finally { Hush?.Invoke(); }
             Guard(job);
             if (said is not null && !_settings.DryRun) await RestoreAsync(job, before).ConfigureAwait(false);
         }

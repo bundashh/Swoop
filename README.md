@@ -12,9 +12,12 @@ Written in C# on .NET 10 with no NuGet packages. Speech is recognised on your PC
 - **Fast paths.** Simple commands such as "scroll down", "new tab" or "open notepad" run locally, without a model call.
 - **Its own pointer.** A separate on-screen pointer shows what it is doing. Many left clicks and scrolls go through UI Automation and leave your cursor where it is.
 - **Draws on your screen.** Ask it to circle, highlight or point something out.
+- **Guide mode.** "Show me how to ...", "walk me through ..." or "guide me ..." marks each step for you to take, without clicking or typing. It moves on when the screen changes or you say "next".
+- **Spoken replies** (off by default). "Talk to me" reads short answers and questions aloud with Windows' voice; "stop talking" ends it (`"SpeakReplies"` in `bin\swoop.json`).
 - **Long tasks.** "Keep going until the inbox is empty" keeps it working, with step and time limits.
 - **Permission levels.** From asking before every action to never asking.
 - **Model and reasoning level** can be picked from the bar, including an automatic choice.
+- **Team mode** (on by default, with Sonnet or Auto). For longer work Sonnet can hand routine steps to Haiku with a short brief; Haiku gives the screen back when finished or in doubt, and Sonnet checks the result. The same safety checks apply to both, and both count in the token meters. Turn it off in the model menu or with `"TeamMode": false` in `bin\swoop.json`.
 - **Usage in view.** Your plan limits, Swoop's own token count, and lasting preferences in a plain text file.
 
 ## Requirements
@@ -54,7 +57,7 @@ They have their own licenses and are not part of this repository. The model uses
 | Control | Action |
 |---|---|
 | `Ctrl+Alt+Space` (or `Ctrl+Alt+S` if that is taken) | Turn the microphone on if it is off, otherwise type a command |
-| `Ctrl+Alt+Q`, the top-left screen corner, or say "stop" | Stop |
+| `Ctrl+Alt+Q`, the top-left screen corner, say "stop", or press `Esc` twice quickly (your own keyboard; the key still reaches the app) | Stop |
 | `Ctrl+Alt+X`, the X on the bar, or say "quit Swoop" | Quit completely |
 | Usage ring | Plan limits and token counts |
 | Broom, or say "clear context" | Forget the current conversation |

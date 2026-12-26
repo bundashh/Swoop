@@ -187,9 +187,15 @@ public sealed partial class Overlay : Form, IAgentUi
         if (_quitItem != null) _quitItem.ShortcutKeyDisplayString = _quitKeyName;
         ShowTrayIcon();
         _hooks = new InputHooks(OnHookMouse,
-            () => MenuOpen || _mode is Mode.Confirm or Mode.Ask && UiNative.GetForegroundWindow() == Handle);
+            () => MenuOpen || _mode is Mode.Confirm or Mode.Ask && UiNative.GetForegroundWindow() == Handle,
+            // Posted, so the hook returns at once and the key goes on to the app.
+            () => BeginInvoke(() => { if (_busy || _autonomy != null) StopEverything(); }));
         Invalidate();
     }
+
+    /// <summary>A guide run is showing the owner something: it sends no keys, so typing need not interrupt it.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<bool>? Guiding { get; set; }
 
     bool OnHookMouse(Point p, bool injected)
     {
@@ -362,7 +368,7 @@ public sealed partial class Overlay : Form, IAgentUi
         if (_mode == Mode.Confirm) return;
         ClearHeard();
         // The agent's keystrokes would land in this box, so opening it interrupts the task.
-        if (_busy) StopRequested?.Invoke();
+        if (_busy && Guiding?.Invoke() != true) StopRequested?.Invoke();
         if (_mode == Mode.Bar) Place();
         _mode = Mode.Typing;
         if (!_sticky) _reply = "";

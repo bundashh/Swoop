@@ -63,6 +63,9 @@ public static partial class ActionParser
             case "draw": return Draw(rest);
             case "note": return Unquote(rest) is { Length: > 0 } noted ? new NoteAction(noted) : null;
             case "remember": return Unquote(rest) is { Length: > 0 } fact ? new RememberAction(fact) : null;
+            // The brief may go on over further lines, so none on this one is not yet a fault.
+            case "handoff": return new HandoffAction(Unquote(rest));
+            case "handback": return new HandBackAction(Unquote(rest));
             case "erase": return rest.Trim('.', '!', ' ').ToLowerInvariant() is "" or "all" or "drawing" or "drawings" or "everything" ? new EraseAction() : null;
             default: return null;
         }
@@ -84,6 +87,7 @@ public static partial class ActionParser
             "press" => "key",
             // Only as written in the grammar: "Note: ..." and "Remember to ..." are prose.
             "note" or "remember" when asWritten is "note" or "remember" => asWritten,
+            "handoff" or "handback" when asWritten is "handoff" or "handback" => asWritten,
             var v and ("click" or "rclick" or "dclick" or "mclick" or "hover" or "drag" or "scroll" or "type" or "key"
                 or "open" or "focus" or "wait" or "look" or "say" or "confirm" or "ask" or "done" or "draw" or "erase") => v,
             _ => ""

@@ -36,6 +36,12 @@ public static partial class SpokenRules
     [GeneratedRegex(@"^\s*" + LeadIn + @"(?:stop listening|mute (?:yourself|your (?:mic|microphone)))(?:[\s,.!]+(?:now|please|thanks|" + Name + @"))*[\s,.!…]*$", RegexOptions.IgnoreCase)]
     private static partial Regex Mute();
 
+    [GeneratedRegex(@"^\s*" + LeadIn + @"(?:(?:can|could|will) you\s+)?(?:(?<on>talk to me)|stop talking)(?:[\s,.!]+(?:now|please|thanks|" + Name + @"))*[\s,.!?…]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Voice();
+
+    /// <summary>"talk to me" is true, "stop talking" false, anything else null.</summary>
+    public static bool? VoiceSwitch(string text) => Voice().Match(text) is { Success: true } m ? m.Groups["on"].Success : null;
+
     [GeneratedRegex(@"^\s*(?:(?:hey|hi|yo|okay|ok|oh|um+|uh+|no|wait)\b[\s,.!]*)*" + Name + @"\b[\s,.!?:;\-]*", RegexOptions.IgnoreCase)]
     private static partial Regex Called();
 

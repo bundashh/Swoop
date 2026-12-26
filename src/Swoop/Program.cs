@@ -102,6 +102,8 @@ internal static class Program
 
     /// <summary>A request goes to the local fast path first, else to Claude.</summary>
     static Func<string, CancellationToken, Task<TaskOutcome>> Router(AgentRunner runner, bool autonomy = false) => (text, ct) =>
+        // Before everything else: a request to be shown must never reach anything that acts.
+        Guide.Goal(text) is { } lesson ? runner.RunGuideAsync(lesson, ct) :
         autonomy && Autonomy.Goal(text) is { } goal ? runner.RunAutonomyAsync(goal, ct) :
         FastPath.TryParse(text) is { } actions ? runner.RunDirectAsync(actions, ct, text) : runner.RunAsync(text, ct);
 
@@ -131,7 +133,12 @@ internal static class Program
         using var painter = new Painter(settings);
         var (runner, observer) = Compose(model, overlay, settings, painter);
         observer.Prefetch();   // the first capture in a process costs about 100 ms; pay it now
-        using var listener = new SherpaListener(settings) { IsClosed = FastPath.IsClosed };
+        using var recogniser = new SherpaListener(settings) { IsClosed = FastPath.IsClosed };
+        using var speaker = new Speaker(settings, log.Write);
+        // Everything that acts on what is heard goes through this, so Swoop never obeys its own voice.
+        var listener = new EchoGuard(recogniser, speaker);
+        runner.Aloud += speaker.Say;
+        runner.Hush += speaker.Silence;
         using var usage = new UsageTracker(settings, overlay.ShowUsage, log.Write);
         runner.Usage = async ct =>
         {
@@ -165,19 +172,42 @@ internal static class Program
             try { settings.SaveVoice(); }
             catch (Exception e) { log.Write("voice choice not saved: " + e.Message); }
         };
+        loop.Hush = speaker.Silence;
+        overlay.Guiding = () => runner.Guiding;
+        void SetSpeaking(bool on)
+        {
+            settings.SpeakReplies = on;
+            log.Write($"speak_replies={on}");
+            try { settings.SaveSpeak(); }
+            catch (Exception e) { log.Write("speech choice not saved: " + e.Message); }
+            if (!on) speaker.Silence();
+            overlay.Brief(on ? "Speaking my replies." : "Spoken replies are off.");
+            if (on) speaker.Say("Okay, I will speak my replies.");
+        }
         overlay.Submitted += text =>
         {
             if (IsQuit(text)) Quit();
+            else if (SpokenRules.VoiceSwitch(text) is { } speak) SetSpeaking(speak);
+            else if (runner.Guiding && Guide.IsNext(text)) runner.AddInstruction(text);
             else loop.Submit(text);
         };
         // Spoken words wait their turn, or steer a running long task; a typed command replaces what runs.
         overlay.Spoken += text =>
         {
             if (IsQuit(text)) Quit();
+            else if (SpokenRules.VoiceSwitch(text) is { } speak) SetSpeaking(speak);
+            else if (!loop.Busy && runner.GuidedRecently && Guide.IsNext(text)) return;   // the guide has just ended
             else loop.SubmitSpoken(text);
         };
         loop.Steer = text =>
         {
+            if (runner.GuidedRecently && Guide.IsNext(text))
+            {
+                runner.AddInstruction(text);
+                return true;
+            }
+            // Asking to be shown is a request of its own: it must not join a task that clicks.
+            if (Guide.Goal(text) != null) return false;
             var taken = runner.AddInstruction(text);
             if (taken) overlay.Brief("Added: " + text);
             return taken;
@@ -235,6 +265,14 @@ internal static class Program
             catch (Exception e) { log.Write("model not saved: " + e.Message); }
             overlay.Say(id == ModelRouter.Auto ? "Auto: I pick a model for each request." : $"Now using {Overlay.ShortName(id)}.");
         };
+        overlay.TeamChosen += on =>
+        {
+            settings.TeamMode = on;
+            log.Write($"team_mode={on}");
+            try { settings.SaveTeam(); }
+            catch (Exception e) { log.Write("team mode not saved: " + e.Message); }
+            overlay.Say(on ? "Team mode on: with Sonnet or Auto, Haiku can do the clicking." : "Team mode off.");
+        };
         overlay.EffortChosen += level =>
         {
             settings.Effort = level;
@@ -269,7 +307,7 @@ internal static class Program
         _ = Guard(Task.Run(() => model.WarmAsync()), "Claude start-up", overlay, log);
         if (!listener.Available) log.Write("voice unavailable: " + listener.Problem);
         // Loaded either way, so turning the microphone on is instant; it opens now only with MicOnStart.
-        _ = listener.Loaded.ContinueWith(loaded =>
+        _ = recogniser.Loaded.ContinueWith(loaded =>
         {
             if (loaded.Result) overlay.BeginListening();
             else overlay.Say("Voice input is not available: " + listener.Problem);
