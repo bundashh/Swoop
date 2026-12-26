@@ -1,0 +1,26 @@
+# Build output
+bin/
+bin-new/
+obj/
+*.old*
+
+# Speech models and native libraries (downloaded separately)
+vendor/
+
+# Local data: what Swoop remembers, did and counted on your PC
+logs/
+memory.md
+memory.md.bak
+savings.json
+tokens.json
+swoop.json
+
+# Secrets and editor files
+.env
+*.key
+*.pfx
+.claude/
+.vs/
+.idea/
+.vscode/
+*.user
